@@ -14,7 +14,7 @@ Free web search plugin for [DeepSeek Harness](https://github.com/deepseek-ai/dee
 ## Install
 
 ```bash
-dsh plugin --profile web add github:delef/dsh-free-web-search
+dsh plugin --profile web add github:ZenithJoyH/dsh-free-web-search#fix/dsh-0.4-compat
 ```
 
 If pnpm blocks the build script, add the key it prints to `allowBuilds` in your profile's `pnpm-workspace.yaml` and retry.
@@ -33,13 +33,13 @@ If pnpm blocks the build script, add the key it prints to `allowBuilds` in your 
 | Perplexity | Paid | Yes |
 | DeepSeek Official | Paid | Yes |
 
-Default engine: **Bing** (most stable). Change it in Settings > Plugins > Free Web Search, or type `/free-search-engine` in chat.
+Default engine: **Bing** (most stable). Change it in Plugins > Installed > dsh-free-web-search, or type `/free-search-engine` in chat.
 
 ## Tools
 
-### `web_search` (built-in, powered by this plugin)
+### Built-in web tools
 
-Standard harness web search. Uses the configured engine with automatic fallback.
+The plugin leaves the built-in `web_search` and `web_fetch` routes unchanged. To use the plugin for built-in searches, select **Free Web Search** in the host provider settings. Its provider ID is `free-web-search`. `advanced_search` uses the plugin engine regardless of the host selection.
 
 ### `advanced_search`
 
@@ -58,7 +58,7 @@ query: "deepseek harness plugins"
 maxResults: 5
 ```
 
-### `web_fetch`
+### `free_web_fetch`
 
 ```
 url: "https://docs.example.com/guide"
@@ -73,7 +73,7 @@ Tests engine availability. No arguments tests all engines.
 
 ## Configuration
 
-Settings are managed through the web UI (Settings > Plugins > Free Web Search) or in the `free-web-search` entry of the active profile (DSH 0.2+; earlier releases used the `free-search` section of `settings.yaml`):
+Settings are managed through the web UI (Plugins > Installed > dsh-free-web-search) or in the `free-web-search` entry of the active profile (DSH 0.2+; earlier releases used the `free-search` section of `settings.yaml`):
 
 ```yaml
 - id: free-web-search
@@ -98,7 +98,7 @@ Settings are managed through the web UI (Settings > Plugins > Free Web Search) o
 
 Profiles that still use the old entry id `web-search-free` keep working, but the plugin logs a deprecation warning and the settings card shows a notice. Rename the entry to `free-web-search` to migrate.
 
-Requires DSH `>=0.2.0-rc.2` (developed against `0.2.1-rc.5`).
+Tested with DSH `0.4.0-alpha.1`. Run `npm test` to build and test both entry points. Both `build` and `prepare` bundle the host modules into `lib/index.js`. DSH supplies its own peer packages. When updating a local `file:` install, reinstall the package after rebuilding so the profile receives the new files.
 
 ## License
 

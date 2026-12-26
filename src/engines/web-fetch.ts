@@ -12,11 +12,8 @@ export async function webFetch(
   maxLength: number = 50_000,
   signal?: AbortSignal,
 ): Promise<FetchedPage> {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 20_000)
-  const onAbort = () => controller.abort()
-  signal?.addEventListener('abort', onAbort)
-
+  signal?.throwIfAborted()
+  const timeout = AbortSignal.timeout(20_000)
   let response: Response
   try {
     response = await fetch(url, {
@@ -25,15 +22,12 @@ export async function webFetch(
         'accept-language': ACCEPT_LANG,
         accept: 'text/html, application/xhtml+xml, text/plain;q=0.9, */*;q=0.8',
       },
-      signal: controller.signal,
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       redirect: 'follow',
     })
   } catch (error) {
     if (signal?.aborted) throw error
     throw new Error(`fetch failed: ${error instanceof Error ? error.message : String(error)}`)
-  } finally {
-    clearTimeout(timer)
-    signal?.removeEventListener('abort', onAbort)
   }
 
   if (!response.ok) {

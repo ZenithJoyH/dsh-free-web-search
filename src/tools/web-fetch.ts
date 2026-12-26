@@ -1,9 +1,9 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { webFetch } from '../engines/web-fetch.js'
 
-export function createWebFetchTool() {
+export function createWebFetchTool(name = 'free_web_fetch') {
   return defineTool({
-    name: 'web_fetch',
+    name,
     description:
       'Fetch and read the content of a single web page. Returns the page text with HTML tags stripped. Use this to read articles, documentation, or any URL the user provides.',
     parameters: {
@@ -34,11 +34,11 @@ export function createWebFetchTool() {
         return [{ type: 'text' as const, text: `${header}\n\n${v.content}${suffix}` }]
       },
     },
-    async execute(args: { url?: string; maxLength?: number }) {
+    async execute(args: { url?: string; maxLength?: number }, exec) {
       if (!args.url?.trim()) throw new Error('url is required')
       let url = args.url.trim()
       if (!/^https?:\/\//i.test(url)) url = `https://${url}`
-      return webFetch(url, args.maxLength ?? 50_000)
+      return webFetch(url, args.maxLength ?? 50_000, exec.signal)
     },
   })
 }

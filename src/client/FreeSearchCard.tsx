@@ -45,6 +45,7 @@ const CSS = [
   '.dshfs-link{color:var(--dsw-alias-state-business-primary);font-size:12px;text-decoration:none;align-self:flex-start;padding:2px 0}',
   '.dshfs-link:hover{text-decoration:underline}',
   '.dshfs-btn{font:inherit;cursor:pointer;border-radius:6px;padding:5px 12px;font-size:13px;transition:background-color .13s,border-color .13s,color .13s}',
+  '.dshfs-disabled{opacity:.5;cursor:default;pointer-events:none}',
   '.dshfs-save{border:1px solid var(--dsw-alias-button-info-fill);background:var(--dsw-alias-button-info-fill);color:var(--dsw-alias-label-primary-foreground)}',
   '.dshfs-save:hover:not(:disabled){border-color:var(--dsw-alias-button-info-hover);background:var(--dsw-alias-button-info-hover)}',
   '.dshfs-save:disabled{opacity:.5;cursor:default}',
@@ -95,6 +96,7 @@ interface SettingsView {
   ns: string
   value?: Record<string, unknown>
   secrets?: Array<{ path: string[]; set: boolean }>
+  revision?: number
 }
 
 interface DescribeResult {
@@ -134,17 +136,20 @@ const I18N = {
     keenablePh: (c: boolean) => c ? 'Keenable API 密钥（已配置）' : 'Keenable API 密钥（可选）',
     perplexityPh: (c: boolean) => c ? 'Perplexity API 密钥（已配置）' : 'Perplexity API 密钥（pplx-...）',
     deepseekPh: (c: boolean) => c ? 'DeepSeek API 密钥（已配置）' : 'DeepSeek API 密钥（sk-...）',
-    keysHint: '密钥保存在 settings.yaml（界面脱敏显示）。为某引擎填写密钥后即可使用。',
+    keysHint: '已配置的密钥不会回填。留空可保留原密钥。',
     platformSearch: '平台搜索（platform_search 工具）',
     platformHint: '为 agent 的 platform_search 工具启用平台。禁用的平台会被跳过。',
     cacheTtl: '结果缓存时长（分钟）',
     cacheTtlHint: '0 关闭缓存，最长 5 分钟。',
     unavailable: '设置不可用',
     saveFailed: '保存失败',
+    conflict: '其他窗口已更新设置。已保留本地修改。请复制需要的内容，再撤销修改以载入最新设置。',
     testing: '测试中…',
     testEngine: '测试引擎',
     useBing: '恢复 Bing 默认',
-    discard: '撤销',
+    discard: '撤销未保存的更改',
+    discardConfirm: '要放弃尚未保存的修改吗？',
+    discardCancel: '返回编辑',
     saving: '保存中…',
     save: '保存',
     testOk: (r: TestResultOk) => `✓ ${r.count} 条结果（引擎: ${r.engine}）${r.content ? ` — ${r.content}` : ''}${r.sample ? ` · e.g. "${r.sample.slice(0, 40)}"` : ''}`,
@@ -165,17 +170,20 @@ const I18N = {
     keenablePh: (c: boolean) => c ? 'Keenable API key (configured)' : 'Keenable API key (optional, free without)',
     perplexityPh: (c: boolean) => c ? 'Perplexity API key (configured)' : 'Perplexity API key (pplx-...)',
     deepseekPh: (c: boolean) => c ? 'DeepSeek API key (configured)' : 'DeepSeek API key (sk-...)',
-    keysHint: 'Keys are stored in settings.yaml (redacted in the UI). Enter a key for an engine to use it.',
+    keysHint: 'Leave a field blank to keep the configured key.',
     platformSearch: 'Platform search (platform_search tool)',
     platformHint: 'Enable platforms for the agent\'s platform_search tool. Disabled platforms are skipped.',
     cacheTtl: 'Result cache TTL (minutes)',
     cacheTtlHint: '0 disables caching, max 5 minutes. Lower = fresher results, higher = less rate-limiting.',
     unavailable: 'Settings unavailable — the bridge is not exposed.',
-    saveFailed: 'save failed',
+    saveFailed: 'Save failed',
+    conflict: 'Settings changed elsewhere. Copy any edits you want to keep, then discard changes to reload.',
     testing: 'Testing…',
     testEngine: 'Test engine',
     useBing: 'Use Bing default',
-    discard: 'Discard',
+    discard: 'Discard unsaved changes',
+    discardConfirm: 'Discard your unsaved changes?',
+    discardCancel: 'Back to editing',
     saving: 'Saving…',
     save: 'Save',
     testOk: (r: TestResultOk) => `✓ ${r.count} results (engine: ${r.engine})${r.content ? ` — ${r.content}` : ''}${r.sample ? ` · e.g. "${r.sample.slice(0, 40)}"` : ''}`,
@@ -197,7 +205,7 @@ async function bridgeDescribe(): Promise<BridgeResponse<DescribeResult>> {
   return response.json() as Promise<BridgeResponse<DescribeResult>>
 }
 
-async function bridgeMutate(payload: unknown): Promise<BridgeResponse<SettingsView>> {
+async function bridgeMutate(payload: unknown): Promise<BridgeResponse<SettingsView> & { code?: string }> {
   const response = await fetch(`${BRIDGE_PREFIX}/mutate`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -223,10 +231,17 @@ interface KeysConfigured {
   deepseek?: boolean
 }
 
+function cacheMinutes(value: unknown): number {
+  const minutes = typeof value === 'number' ? value : Number(value)
+  return Number.isFinite(minutes) ? Math.min(Math.max(minutes, 0), 5) : 5
+}
+
 type CardStatus = 'loading' | 'ready' | 'unavailable'
 
 export function FreeSearchCard() {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(true)
+  const [revision, setRevision] = useState<number | undefined>()
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [ns, setNs] = useState(NS)
   const [status, setStatus] = useState<CardStatus>('loading')
   const [writable, setWritable] = useState(false)
@@ -242,58 +257,61 @@ export function FreeSearchCard() {
   const [lang, setLang] = useState<Lang>('en')
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [conflict, setConflict] = useState(false)
   const [failed, setFailed] = useState(false)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<TestResult | null>(null)
 
-  const load = useCallback(async () => {
-    try {
-      const result = await bridgeDescribe()
-      if (!result.ok || !result.value) {
-        setStatus('unavailable')
-        return
-      }
-      const view = findView(result.value.namespaces)
-      if (!view) {
-        setStatus('unavailable')
-        return
-      }
-      setNs(view.ns)
-      const v = (view.value ?? {}) as Record<string, unknown>
-      setProvider((v.provider as string) ?? 'bing')
-      setLang((v.lang as string) === 'zh' ? 'zh' : 'en')
-      setExaKey((v.exaApiKey as string) ?? '')
-      setTavilyKey((v.tavilyApiKey as string) ?? '')
-      setKeenableKey((v.keenableApiKey as string) ?? '')
-      setPerplexityKey((v.perplexityApiKey as string) ?? '')
-      setDeepseekKey((v.deepseekApiKey as string) ?? '')
-      setPlatforms(
-        Array.isArray(v.platforms) && (v.platforms as string[]).length > 0
-          ? v.platforms as string[]
-          : ['github', 'reddit'],
-      )
-      setCacheTtl(
-        v.cacheTtl === undefined ? 5 : Math.min(Math.max(Number(v.cacheTtl) || 5, 0), 5),
-      )
-      const configured: KeysConfigured = {}
-      for (const secret of view.secrets ?? []) {
-        if (!secret.set) continue
-        const path = secret.path.join('.')
-        if (path === 'exaApiKey') configured.exa = true
-        if (path === 'tavilyApiKey') configured.tavily = true
-        if (path === 'keenableApiKey') configured.keenable = true
-        if (path === 'perplexityApiKey') configured.perplexity = true
-        if (path === 'deepseekApiKey') configured.deepseek = true
-      }
-      setKeysConfigured(configured)
-      setWritable(result.value.writable)
-      setStatus('ready')
-    } catch {
-      setStatus('unavailable')
+  const applyView = useCallback((view: SettingsView) => {
+    setNs(view.ns)
+    setRevision(typeof view.revision === 'number' ? view.revision : undefined)
+    const v = (view.value ?? {}) as Record<string, unknown>
+    setProvider((v.provider as string) ?? 'bing')
+    setLang((v.lang as string) === 'zh' ? 'zh' : 'en')
+    // Only edits belong in password fields. Never resubmit a redacted value.
+    setExaKey('')
+    setTavilyKey('')
+    setKeenableKey('')
+    setPerplexityKey('')
+    setDeepseekKey('')
+    setPlatforms(Array.isArray(v.platforms) ? v.platforms as string[] : ['github', 'reddit'])
+    setCacheTtl(cacheMinutes(v.cacheTtl))
+    const configured: KeysConfigured = {}
+    for (const secret of view.secrets ?? []) {
+      if (!secret.set) continue
+      const path = secret.path.join('.')
+      if (path === 'exaApiKey') configured.exa = true
+      if (path === 'tavilyApiKey') configured.tavily = true
+      if (path === 'keenableApiKey') configured.keenable = true
+      if (path === 'perplexityApiKey') configured.perplexity = true
+      if (path === 'deepseekApiKey') configured.deepseek = true
     }
+    setKeysConfigured(configured)
+    setDirty(false)
+    setFailed(false)
+    setConflict(false)
+    setConfirmDiscard(false)
+    setStatus('ready')
   }, [])
 
-  useEffect(() => { load() }, [load])
+  const load = useCallback(async () => {
+    setStatus('loading')
+    try {
+      const result = await bridgeDescribe()
+      const view = result.ok && result.value && findView(result.value.namespaces)
+      if (view && result.value) {
+        setWritable(result.value.writable)
+        applyView(view)
+        return
+      }
+    } catch {
+      // The bridge may still be mounting.
+    }
+    setWritable(false)
+    setStatus('unavailable')
+  }, [applyView])
+
+  useEffect(() => { void load() }, [load])
 
   const ready = status === 'ready'
   const t = tt(lang)
@@ -307,6 +325,7 @@ export function FreeSearchCard() {
   }
 
   const save = async () => {
+    if (!ready || saving || !writable || conflict) return
     setSaving(true)
     setFailed(false)
     try {
@@ -320,15 +339,12 @@ export function FreeSearchCard() {
       if (perplexityKey.trim()) ops.push({ op: 'set', path: ['perplexityApiKey'], value: perplexityKey.trim() })
       if (deepseekKey.trim()) ops.push({ op: 'set', path: ['deepseekApiKey'], value: deepseekKey.trim() })
       ops.push({ op: 'set', path: ['platforms'], value: platforms })
-      ops.push({ op: 'set', path: ['cacheTtl'], value: Math.min(Math.max(Number(cacheTtl) || 5, 0), 5) })
-      const result = await bridgeMutate({ ns, ops })
-      if (result.ok) {
-        setDirty(false)
-        setFailed(false)
-        if (result.value?.value) {
-          setProvider((result.value.value as Record<string, unknown>).provider as string ?? provider)
-        }
-        load()
+      ops.push({ op: 'set', path: ['cacheTtl'], value: cacheMinutes(cacheTtl) })
+      const result = await bridgeMutate({ ns, ops, expectedRevision: revision })
+      if (result.ok && result.value) {
+        applyView(result.value)
+      } else if (result.code === 'settings-conflict') {
+        setConflict(true)
       } else {
         setFailed(true)
       }
@@ -340,12 +356,13 @@ export function FreeSearchCard() {
   }
 
   const discard = () => {
-    load()
     setDirty(false)
-    setFailed(false)
+    setConfirmDiscard(false)
+    void load()
   }
 
   const runTest = async () => {
+    if (!ready || saving || testing) return
     setTesting(true)
     setTestResult(null)
     setFailed(false)
@@ -379,30 +396,47 @@ export function FreeSearchCard() {
   if (status === 'loading') return null
 
   return (
-    <li className={open ? 'dshfs-card dshfs-cardOpen' : 'dshfs-card'}>
-      <button
-        type="button"
+    <li aria-busy={saving} className={open ? 'dshfs-card dshfs-cardOpen' : 'dshfs-card'}>
+      <div
+        role="button"
+        tabIndex={saving ? -1 : 0}
         className="dshfs-header"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
+        aria-expanded={confirmDiscard ? false : open}
+        onClick={() => { if (saving) return; setConfirmDiscard(false); setOpen(!open) }}
+        onKeyDown={(e) => { if (!saving && e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setConfirmDiscard(false); setOpen(!open) } }}
       >
         <span className="dshfs-headText">
           <span className="dshfs-name">Free Web Search</span>
           <span className="dshfs-description">{t.description}</span>
         </span>
         <span className={badgeClass}>{currentEngine.badge}</span>
-        {dirty ? <span className="dshfs-pending">{t.unsaved}</span> : null}
-        <button
-          type="button"
-          className="dshfs-btn dshfs-langToggle"
-          onClick={(e) => { e.stopPropagation(); toggleLang() }}
+        {dirty ? <span className="dshfs-pending" aria-live="polite">{saving ? t.saving : t.unsaved}</span> : null}
+        <span className={`dshfs-btn dshfs-langToggle${ready ? '' : ' dshfs-disabled'}`}
+          role="button" tabIndex={ready ? 0 : -1} aria-disabled={!ready || saving} aria-label={`${t.searchEngine}: ${lang === 'en' ? 'English' : '中文'}`}
+          title={`${t.searchEngine}: ${lang === 'en' ? 'English' : '中文'}`}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault()
+              e.stopPropagation()
+              if (ready && !saving) toggleLang()
+            }
+          }}
+          onClick={(e) => { e.stopPropagation(); if (ready && !saving) toggleLang() }}
         >
           {t.toggleLang}
-        </button>
-        <span className={open ? 'dshfs-chevron dshfs-chevronOpen' : 'dshfs-chevron'}>{'▾'}</span>
-      </button>
+        </span>
+        <span className={open && !confirmDiscard ? 'dshfs-chevron dshfs-chevronOpen' : 'dshfs-chevron'}>{'▾'}</span>
+      </div>
 
-      {open ? (
+      {confirmDiscard ? (
+        <div className="dshfs-body">
+          <p className="dshfs-hint" role="alert">{t.discardConfirm}</p>
+          <div className="dshfs-footer">
+            <button type="button" className="dshfs-btn" onClick={() => { setConfirmDiscard(false); setOpen(true) }}>{t.discardCancel}</button>
+            <button type="button" className="dshfs-btn" onClick={discard}>{t.discard}</button>
+          </div>
+        </div>
+      ) : open ? (
         <div className="dshfs-body">
           {ns === LEGACY_NS ? <div className="dshfs-legacy" role="alert">{t.legacyNotice}</div> : null}
           <div className="dshfs-field">
@@ -518,6 +552,7 @@ export function FreeSearchCard() {
           </div>
 
           <div className="dshfs-resultRow">
+            {conflict ? <span role="alert" className="dshfs-failed">{t.conflict}</span> : null}
             {failed ? <span className="dshfs-failed">{t.saveFailed}</span> : null}
             {testResult ? (
               <span className={testResult.ok ? 'dshfs-testOk' : 'dshfs-failed'}>
@@ -552,8 +587,8 @@ export function FreeSearchCard() {
               <button
                 className="dshfs-btn"
                 type="button"
-                onClick={discard}
-                disabled={saving || !dirty}
+                onClick={() => { if (dirty) { setConfirmDiscard(true); setOpen(false) } else void load() }}
+                disabled={saving || !ready || (!dirty && !failed)}
               >
                 {t.discard}
               </button>
@@ -561,7 +596,7 @@ export function FreeSearchCard() {
                 className="dshfs-btn dshfs-save"
                 type="button"
                 onClick={save}
-                disabled={saving || !dirty || !ready}
+                disabled={saving || conflict || !dirty || !ready || !writable}
               >
                 {saving ? t.saving : t.save}
               </button>

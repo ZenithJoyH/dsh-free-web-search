@@ -1,12 +1,16 @@
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Context = any
-import { FreeSearchTab, ENGINES, bridgeDescribe, bridgeMutate, findView, NS } from './FreeSearchCard.js'
+import { FreeSearchTab, ENGINES, bridgeDescribe, bridgeMutate, findView } from './FreeSearchCard.js'
 
-export const inject = ['slots', 'commandUi'] as const
+export const inject = ['slots'] as const
 
 export function apply(ctx: Context) {
-  // dsh ≥0.2 dropped `settings.plugin.item`; feature pages now register a tab
-  // into the Plugins section via `settings.plugins.tab`.
+  // DSH 0.4 renders a third-party bundle's own page by package name.
+  ctx.slots.inject('plugins.bundle.config', () =>
+    ctx.slots.register({ name: 'plugins.bundle.config', key: 'dsh-free-web-search' }, FreeSearchTab),
+  )
+
+  // Older profiles declare a separate tab in Settings.
   ctx.slots.inject('settings.plugins.tab', () =>
     ctx.slots.register(
       {
@@ -41,9 +45,14 @@ export function apply(ctx: Context) {
             }))
           },
           onSelect: async (option: { id: string }) => {
-            const result = await bridgeDescribe()
-            const view = result.ok ? findView(result.value?.namespaces ?? []) : undefined
-            await bridgeMutate({ ns: view?.ns ?? NS, ops: [{ op: 'set', path: ['provider'], value: option.id }] })
+            const current = await bridgeDescribe()
+            const view = current.ok ? findView(current.value?.namespaces ?? []) : undefined
+            if (!view || !current.value?.writable) return 'Web search settings are unavailable; nothing was changed.'
+            const result = await bridgeMutate({ ns: view.ns, expectedRevision: view.revision, ops: [{ op: 'set', path: ['provider'], value: option.id }] })
+            if (!result.ok) return result.message ?? result.code ?? 'Could not save the web search engine.'
+            // Preserve the reliability of the default web_search tool: this
+            // provider must not join DSH's native provider choosing automatically.
+            return `Saved ${option.id} in Free Web Search. Built-in web_search still uses the DSH Web provider selection; configure or disable the native web search provider separately.`
           },
         },
       })

@@ -19,7 +19,7 @@ export default defineConfig({
   format: 'cjs',
   platform: 'browser',
   dts: false,
-  sourcemap: true,
+  sourcemap: false,
   clean: false,
   external: [...CLIENT_EXTERNALS],
   noExternal: (id: string) => (CLIENT_EXTERNALS.includes(id) ? undefined : true),

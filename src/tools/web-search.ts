@@ -11,7 +11,7 @@ export function createAdvancedSearchTool(provider: ProviderLike) {
   return defineTool({
     name: 'advanced_search',
     description:
-      'Search the web with optional time filtering. Use when the user wants results from a specific time window (e.g. "last week", "this month") or when you need to force a specific engine. Falls back across engines automatically just like web_search.',
+      'Search the web with optional time filtering. Use when the user wants results from a specific time window (e.g. "last week", "this month") or when you need to force a specific engine. Tries alternative engines if the preferred one fails.',
     parameters: {
       query: {
         type: 'string' as const,
@@ -62,7 +62,7 @@ export function createAdvancedSearchTool(provider: ProviderLike) {
         return [{ type: 'text' as const, text }]
       },
     },
-    async execute(args: { query?: string; maxResults?: number; timeRange?: string; engine?: string }) {
+    async execute(args: { query?: string; maxResults?: number; timeRange?: string; engine?: string }, exec) {
       if (!args.query || !String(args.query).trim()) throw new Error('query is required')
       const request: Record<string, unknown> = {
         query: args.query,
@@ -70,7 +70,7 @@ export function createAdvancedSearchTool(provider: ProviderLike) {
       }
       if (parseTimeRange(args.timeRange) !== undefined) request.timeRange = args.timeRange
       if (args.engine && (ALL_ENGINES as readonly string[]).includes(args.engine)) request.engine = args.engine
-      const result = await provider.search(request)
+      const result = await provider.search(request, exec.signal)
       return {
         provider: result.provider ?? 'bing',
         content: typeof result.content === 'string' ? result.content : '',

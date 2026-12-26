@@ -8,8 +8,8 @@ interface CacheEntry<T> {
 export class SearchCache<T> {
   private map = new Map<string, CacheEntry<T>>()
 
-  buildKey(query: string, maxResults: number, timeRangeLabel: string, preferred: string): string {
-    return [query, maxResults, timeRangeLabel, preferred].join('\0')
+  buildKey(query: string, maxResults: number, timeRangeLabel: string, preferred: string, options?: object): string {
+    return JSON.stringify([query, maxResults, timeRangeLabel, preferred, options])
   }
 
   get(key: string): T | undefined {
