@@ -34,7 +34,9 @@
     "./package.json": "./package.json"
   },
   "files": [
-    "lib",
+    "lib/index.js",
+    "lib/client.js",
+    "lib/**/*.d.ts",
     "cordis.patch.yml"
   ],
   "dsh": {
@@ -51,11 +53,11 @@
     }
   },
   "scripts": {
-    "build": "tsc && tsdown",
+    "build": "tsc && tsdown -c tsdown.prepare.config.ts",
     "typecheck": "tsc --noEmit",
     "pretest": "npm run build",
     "test": "node --test \"test/*.test.ts\"",
-    "prepare": "tsdown -c tsdown.prepare.config.ts"
+    "prepare": "tsc --emitDeclarationOnly && tsdown -c tsdown.prepare.config.ts"
   },
   "engines": {
     "node": ">=22"
@@ -66,12 +68,13 @@
     "@deepseek-ai/dsh-tools": ">=0.2.0-rc.2"
   },
   "dependencies": {
-    "@deepseek-ai/schemastery": "^3.18.5"
+    "@deepseek-ai/schemastery": "~3.21.0"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "^4.0.5",
-    "@deepseek-ai/dsh-settings": "0.2.1-rc.5",
-    "@deepseek-ai/dsh-tools": "0.2.1-rc.5",
+    "@deepseek-ai/cordis": "~4.3.0",
+    "@deepseek-ai/dsh-settings": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-tools": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-web": "0.4.0-rc.1",
     "@types/node": "^24.0.0",
     "@types/react": "~18.3.1",
     "react": "^18.2.0",
