@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-tools'
+import type {} from '@deepseek-ai/dsh-web'
 import {
   searchDdgHtml,
   searchDdgLite,
@@ -32,7 +33,7 @@ export { FREE_SEARCH_NS, ALL_ENGINES, FREE_ENGINES } from './constants.js'
 export type { EngineId, EngineTestFn } from './constants.js'
 
 export const name = 'free-web-search'
-export const inject = ['web']
+export const inject: string[] = []
 
 interface PluginConfig {
   provider?: string
@@ -88,7 +89,7 @@ function toSearchOptions(cfg: PluginConfig, timeRange?: TimeRange): SearchOption
 }
 
 export function apply(ctx: Context, config?: PluginConfig) {
-  let current = (): PluginConfig => readConfig(config)
+  const current = (): PluginConfig => readConfig(config)
   // Context services not covered by @deepseek-ai/cordis types
   const ctxAny = ctx as any // eslint-disable-line @typescript-eslint/no-explicit-any
   const logger = ctxAny.logger as { warn(msg: string): void }
@@ -131,13 +132,15 @@ export function apply(ctx: Context, config?: PluginConfig) {
   const TIME_ENGINES: EngineId[] = ['tavily', 'exa', 'keenable', 'searxng', 'ddg', 'ddg-lite']
 
   const provider = {
-    id: 'ddg',
+    id: FREE_SEARCH_NS,
+    title: 'Free Web Search',
     available() { return true },
 
-    async search(request: Record<string, unknown>, signal?: AbortSignal): Promise<SearchResult & { _cache?: string }> {
+    async search(request: { query?: unknown; maxResults?: unknown; engine?: unknown; timeRange?: unknown }, signal?: AbortSignal): Promise<SearchResult & { _cache?: string }> {
       if (!request || typeof request.query !== 'string' || !request.query.trim()) {
         throw new Error('query is required')
       }
+      signal?.throwIfAborted()
       const cfg = current()
       const query = request.query
       const preferred: EngineId =
@@ -154,8 +157,9 @@ export function apply(ctx: Context, config?: PluginConfig) {
 
       const cacheTtlMs = Math.min(Math.max(cfg.cacheTtl ?? 5, 0), 5) * 60 * 1000
       const cacheEnabled = cfg.cache !== false && cacheTtlMs > 0
-      const maxResults = Math.max((request.maxResults as number | undefined) ?? 5, 1)
-      const cacheKey = cacheEnabled ? searchCache.buildKey(query, maxResults, timeRangeLabel, preferred) : null
+      const maxResults = typeof request.maxResults === 'number' && Number.isFinite(request.maxResults)
+        ? Math.min(10, Math.max(Math.floor(request.maxResults), 1)) : 5
+      const cacheKey = cacheEnabled ? searchCache.buildKey(query, maxResults, timeRangeLabel, preferred, toSearchOptions(cfg)) : null
 
       if (cacheKey) {
         const hit = searchCache.get(cacheKey)
@@ -185,12 +189,14 @@ export function apply(ctx: Context, config?: PluginConfig) {
       const opts = toSearchOptions(cfg, timeRange)
 
       for (const engine of chain) {
+        signal?.throwIfAborted()
         const remaining = deadline - Date.now()
         if (remaining <= 0) throw new Error(`search timed out after ${BUDGET_MS / 1000}s`)
         const effSignal = AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(remaining)])
 
         try {
-          let result = await runEngine(engine, query, maxResults, opts, timeRange, effSignal)
+          const result = await runEngine(engine, query, maxResults, opts, timeRange, effSignal)
+          effSignal.throwIfAborted()
 
           if (result && result.sources.length > 0) {
             result.sources = result.sources.map(s =>
@@ -217,6 +223,7 @@ export function apply(ctx: Context, config?: PluginConfig) {
           if (engine === preferred) preferredFailure = 'returned 0 results'
           logger.warn(`free-search: ${engine} returned 0 results, trying next engine`)
         } catch (error) {
+          signal?.throwIfAborted()
           lastError = error instanceof Error ? error : new Error(String(error))
           if (engine === preferred) preferredFailure = lastError.message
           logger.warn(`free-search: engine "${engine}" failed (${lastError.message}), trying next engine`)
@@ -350,7 +357,10 @@ export function apply(ctx: Context, config?: PluginConfig) {
     }, 'free-search: settings bridge')
   })
 
-  ctxAny.web.registerSearchProvider(provider)
+  // Register an explicit choice without changing the user's built-in routing.
+  ctx.inject(['web'], (host: Context) => {
+    host.effect(() => host.web.registerSearchProvider(provider))
+  })
 
   ctx.inject(['tools'], (sctx: Context) => {
     sctx.effect(() => {
@@ -377,7 +387,7 @@ export function apply(ctx: Context, config?: PluginConfig) {
 
   ctx.inject(['tools'], (sctx: Context) => {
     sctx.effect(() => {
-      const d = (sctx as any).tools.register(createWebFetchTool())
+      const d = (sctx as any).tools.register(createWebFetchTool('free_web_fetch'))
       return () => d()
     }, 'free-search: web fetch tool')
   })
@@ -396,7 +406,7 @@ export function apply(ctx: Context, config?: PluginConfig) {
         text: [
           '## Available web search engines (free-web-search plugin)',
           '',
-          'You have the web_search tool. Its backend engine is chosen in Settings > Plugins > Free Web Search.',
+          'advanced_search uses the engine chosen in Plugins > Installed > dsh-free-web-search. platform_search queries the selected platform directly. The built-in web_search uses the host DSH Web provider, which may be different.',
           `Current engine: ${current().provider ?? 'bing'}`,
           '',
           'Available engines:',
@@ -411,12 +421,12 @@ export function apply(ctx: Context, config?: PluginConfig) {
           '- perplexity - requires PERPLEXITY_API_KEY',
           '- deepseek-official - requires DEEPSEEK_API_KEY',
           '',
-          'If the configured engine fails, web_search automatically tries others.',
+          'If the configured plugin engine fails, advanced_search automatically tries others.',
           '',
           'Use free_search_test to test engine availability.',
           'Use advanced_search with timeRange for time-filtered results.',
           'Use platform_search for GitHub/Reddit searches.',
-          'Use web_fetch to read the full content of a single web page (articles, docs, any URL).',
+          'Use web_search and web_fetch for the host-selected providers; use advanced_search, platform_search and free_web_fetch for this plugin.',
         ].join('\n'),
       })
     }

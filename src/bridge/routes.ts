@@ -91,6 +91,8 @@ function toView(descriptor: SettingsDescriptor) {
 
 export interface BridgeRoute {
   kind: 'exact'
+  /** WebServer admission rule; 0.4 also accepts a per-request predicate. */
+  auth?: 'anonymous' | 'required' | 'deny'
   path: string
   handler: (req: IncomingMessage, res: ServerResponse) => Promise<void>
 }
@@ -106,17 +108,8 @@ export function makeBridgeRoutes(
     return FREE_SEARCH_NAMESPACES.filter((ns) => present.has(ns))
   }
 
-  const guard = (req: IncomingMessage, res: ServerResponse): boolean => {
-    if (!isLoopbackRequest(req)) {
-      writeJson(res, 403, { error: 'loopback requests only' })
-      return false
-    }
-    if (req.method !== 'POST') {
-      writeJson(res, 405, { error: 'method not allowed: ' + (req.method ?? '') })
-      return false
-    }
-    return true
-  }
+  // Principal and Origin admission belongs to DSH WebServer; route-local
+  // checks only preserve loopback/POST restrictions when registered directly.
 
   const handlers = {
     async describe() {
@@ -204,17 +197,21 @@ export function makeBridgeRoutes(
   return [
     {
       kind: 'exact' as const,
+      auth: 'required' as const,
       path: `${BRIDGE_PREFIX}/describe`,
       handler: async (req, res) => {
-        if (!guard(req, res)) return
+        if (!isLoopbackRequest(req)) { writeJson(res, 403, { error: 'loopback requests only' }); return }
+        if (req.method !== 'POST') { writeJson(res, 405, { error: 'method not allowed' }); return }
         writeJson(res, 200, await handlers.describe())
       },
     },
     {
       kind: 'exact' as const,
+      auth: 'required' as const,
       path: `${BRIDGE_PREFIX}/mutate`,
       handler: async (req, res) => {
-        if (!guard(req, res)) return
+        if (!isLoopbackRequest(req)) { writeJson(res, 403, { error: 'loopback requests only' }); return }
+        if (req.method !== 'POST') { writeJson(res, 405, { error: 'method not allowed' }); return }
         const body = await readJsonBody(req)
         if (body === undefined) {
           writeJson(res, 400, { ok: false, code: 'settings-rejected', message: 'malformed JSON body' })
@@ -225,9 +222,11 @@ export function makeBridgeRoutes(
     },
     {
       kind: 'exact' as const,
+      auth: 'required' as const,
       path: `${BRIDGE_PREFIX}/raw-search`,
       handler: async (req, res) => {
-        if (!guard(req, res)) return
+        if (!isLoopbackRequest(req)) { writeJson(res, 403, { error: 'loopback requests only' }); return }
+        if (req.method !== 'POST') { writeJson(res, 405, { error: 'method not allowed' }); return }
         const body = await readJsonBody(req)
         if (body === undefined) {
           writeJson(res, 400, { ok: false, code: 'search-rejected', message: 'malformed JSON body' })

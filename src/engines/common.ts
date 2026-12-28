@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises'
+
 export interface Source {
   url: string
   title?: string
@@ -166,24 +168,19 @@ export function uniqueSources(sources: Source[], limit: number): Source[] {
 }
 
 export async function fetchHtml(url: string, signal?: AbortSignal): Promise<string> {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 12000)
-  const onAbort = () => controller.abort()
-  signal?.addEventListener('abort', onAbort)
+  signal?.throwIfAborted()
+  const timeout = AbortSignal.timeout(12_000)
 
   let response: Response
   try {
     response = await fetch(url, {
       headers: { 'user-agent': USER_AGENT, 'accept-language': ACCEPT_LANG },
-      signal: controller.signal,
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       redirect: 'follow',
     })
   } catch (error) {
     if (signal?.aborted) throw error
     throw new Error(`connection error: ${error instanceof Error ? error.message : String(error)}`)
-  } finally {
-    clearTimeout(timer)
-    signal?.removeEventListener('abort', onAbort)
   }
 
   if (!response.ok) {
@@ -209,9 +206,10 @@ export async function fetchHtmlWithRetry(url: string, signal?: AbortSignal): Pro
       if (html.length > 500) return html
       lastError = new Error(`empty response (${html.length} bytes)`)
     } catch (error) {
+      signal?.throwIfAborted()
       lastError = error instanceof Error ? error : new Error(String(error))
     }
-    if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 1500))
+    if (attempt < 3) await delay(1500, undefined, { signal })
   }
   throw lastError ?? new Error('fetch failed')
 }

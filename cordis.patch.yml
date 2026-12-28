@@ -4,6 +4,3 @@
       config:
         provider: bing
         bingMarket: en-US
-- id: web
-  config:
-    searchProvider: ddg
