@@ -98,7 +98,7 @@ Settings are managed through the web UI (Plugins > Installed > dsh-free-web-sear
 
 Profiles that still use the old entry id `web-search-free` keep working, but the plugin logs a deprecation warning and the settings card shows a notice. Rename the entry to `free-web-search` to migrate.
 
-Tested with DSH `0.4.0-rc.1`. Run `npm test` to build and test both entry points. Both `build` and `prepare` bundle the host modules into `lib/index.js`. DSH supplies its own peer packages. When updating a local `file:` install, reinstall the package after rebuilding so the profile receives the new files.
+Tested with DSH `0.4.1-alpha.1`. Run `npm test` to build and test both entry points. Both `build` and `prepare` bundle the host modules into `lib/index.js`. DSH supplies its own peer packages. When updating a local `file:` install, reinstall the package after rebuilding so the profile receives the new files.
 
 ## License
 
